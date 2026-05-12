@@ -215,6 +215,95 @@
         .event-item .delta {
             color: #ce9178;
         }
+
+        .toolbar {
+            padding: 12px 20px;
+            background: #fff;
+            border-bottom: 1px solid #e9ecef;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .toolbar button {
+            padding: 8px 16px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            transition: all 0.3s;
+        }
+
+        .toolbar button:hover {
+            background: #5a67d8;
+        }
+
+        .toolbar button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .toolbar .separator {
+            width: 1px;
+            height: 24px;
+            background: #ddd;
+            margin: 0 4px;
+        }
+
+        .toolbar label {
+            font-size: 13px;
+            color: #666;
+            margin-right: -4px;
+        }
+
+        .toolbar input {
+            padding: 6px 10px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 13px;
+            width: 120px;
+        }
+
+        .info-panel {
+            padding: 16px;
+            background: #f8f9fa;
+            border-bottom: 1px solid #e9ecef;
+            max-height: 200px;
+            overflow-y: auto;
+            display: none;
+        }
+
+        .info-panel.show {
+            display: block;
+        }
+
+        .info-panel h4 {
+            color: #667eea;
+            margin-bottom: 12px;
+            font-size: 14px;
+        }
+
+        .info-item {
+            padding: 8px 12px;
+            background: white;
+            border-radius: 6px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            border: 1px solid #e9ecef;
+        }
+
+        .info-item .name {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 4px;
+        }
+
+        .info-item .desc {
+            color: #666;
+            font-size: 12px;
+        }
     </style>
 </head>
 <body>
@@ -230,6 +319,19 @@
             <button onclick="connect()">连接</button>
             <button class="disconnect" onclick="disconnect()">断开</button>
             <span class="status disconnected" id="status">未连接</span>
+        </div>
+
+        <div class="toolbar">
+            <button onclick="getAgentList()" id="agentBtn" disabled>📋 获取Agent列表</button>
+            <button onclick="getSessionHistory()" id="sessionBtn" disabled>📜 获取会话历史</button>
+            <span class="separator"></span>
+            <label>SessionKey:</label>
+            <input type="text" id="sessionKey" value="default" placeholder="sessionKey">
+        </div>
+
+        <div class="info-panel" id="infoPanel">
+            <h4 id="infoTitle">查询结果</h4>
+            <div id="infoContent"></div>
         </div>
 
         <div class="chat-container">
@@ -263,6 +365,8 @@
                 updateStatus('connected');
                 addSystemMessage('WebSocket 连接成功！');
                 document.getElementById('sendBtn').disabled = false;
+                document.getElementById('agentBtn').disabled = false;
+                document.getElementById('sessionBtn').disabled = false;
                 addEventLog('system', '连接建立');
             };
 
@@ -275,6 +379,8 @@
                 updateStatus('disconnected');
                 addSystemMessage('WebSocket 已断开');
                 document.getElementById('sendBtn').disabled = true;
+                document.getElementById('agentBtn').disabled = true;
+                document.getElementById('sessionBtn').disabled = true;
                 addEventLog('system', '连接关闭');
             };
 
@@ -320,6 +426,7 @@
                 }
             } else if (data.type === 'response') {
                 addEventLog('response', data.action || 'unknown action');
+                handleResponse(data);
             } else if (data.type === 'error') {
                 addSystemMessage(`错误: ${data.message}`);
             }
@@ -346,6 +453,61 @@
         function handleKeyPress(event) {
             if (event.key === 'Enter') {
                 sendMessage();
+            }
+        }
+
+        function getAgentList() {
+            if (!ws) return;
+            ws.send(JSON.stringify({
+                type: 'request',
+                action: 'agent_list'
+            }));
+            addEventLog('request', '请求Agent列表');
+        }
+
+        function getSessionHistory() {
+            if (!ws) return;
+            const sessionKey = document.getElementById('sessionKey').value || 'default';
+            ws.send(JSON.stringify({
+                type: 'request',
+                action: 'session_history',
+                sessionKey: sessionKey
+            }));
+            addEventLog('request', `请求会话历史: ${sessionKey}`);
+        }
+
+        function handleResponse(data) {
+            const panel = document.getElementById('infoPanel');
+            const title = document.getElementById('infoTitle');
+            const content = document.getElementById('infoContent');
+            panel.classList.add('show');
+
+            if (data.action === 'agent_list') {
+                title.textContent = '🤖 Agent 列表';
+                const agents = data.data || [];
+                if (agents.length === 0) {
+                    content.innerHTML = '<div class="info-item"><div class="name">暂无可用Agent</div></div>';
+                } else {
+                    content.innerHTML = agents.map(agent => `
+                        <div class="info-item">
+                            <div class="name">${escapeHtml(agent.name || agent.id || 'Unknown')}</div>
+                            <div class="desc">ID: ${escapeHtml(agent.id || '-')} | ${agent.description || '无描述'}</div>
+                        </div>
+                    `).join('');
+                }
+            } else if (data.action === 'session_history') {
+                title.textContent = '📜 会话历史';
+                const history = data.data || [];
+                if (history.length === 0) {
+                    content.innerHTML = '<div class="info-item"><div class="name">暂无会话历史</div></div>';
+                } else {
+                    content.innerHTML = (Array.isArray(history) ? history : [history]).map(item => `
+                        <div class="info-item">
+                            <div class="name">${escapeHtml(item.role || item.type || 'Message')}</div>
+                            <div class="desc">${escapeHtml(item.content || JSON.stringify(item))}</div>
+                        </div>
+                    `).join('');
+                }
             }
         }
 

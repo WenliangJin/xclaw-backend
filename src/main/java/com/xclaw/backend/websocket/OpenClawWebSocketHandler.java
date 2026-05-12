@@ -1,6 +1,9 @@
 package com.xclaw.backend.websocket;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.xclaw.backend.entity.XclawInstance;
+import com.xclaw.backend.service.XclawInstanceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
@@ -27,6 +30,9 @@ public class OpenClawWebSocketHandler implements WebSocketHandler {
     @Resource
     private ObjectMapper objectMapper;
 
+    @Resource
+    private XclawInstanceService instanceService;
+
     /**
      * 会话到instanceId的映射
      */
@@ -47,8 +53,10 @@ public class OpenClawWebSocketHandler implements WebSocketHandler {
         log.info("[OpenClawWebSocket] 插件连接请求: ip={}, port={}, containerId={}, deployType={}",
                 ip, portStr, containerId, deployType);
 
-        // 通过ip+port或containerId查找instanceId
+        // 通过ip+port或containerId查找instanceId（先查内存映射，再查数据库）
         Long instanceId = null;
+        
+        // 1. 先查内存映射
         if (containerId != null && !containerId.isEmpty()) {
             instanceId = sessionManager.getInstanceIdByContainerId(containerId);
         }
@@ -61,8 +69,40 @@ public class OpenClawWebSocketHandler implements WebSocketHandler {
             }
         }
 
+        // 2. 内存没找到，查数据库
         if (instanceId == null) {
-            // 未找到对应的实例，暂时用0作为占位符，后续通过消息关联
+            XclawInstance instance = null;
+            if (containerId != null && !containerId.isEmpty()) {
+                instance = instanceService.getOne(
+                    new LambdaQueryWrapper<XclawInstance>()
+                        .eq(XclawInstance::getContainerId, containerId)
+                        .eq(XclawInstance::getDeleted, 0)
+                        .last("LIMIT 1")
+                );
+            }
+            if (instance == null && ip != null && portStr != null) {
+                try {
+                    Integer port = Integer.parseInt(portStr);
+                    instance = instanceService.getOne(
+                        new LambdaQueryWrapper<XclawInstance>()
+                            .eq(XclawInstance::getIp, ip)
+                            .eq(XclawInstance::getPort, port)
+                            .eq(XclawInstance::getDeleted, 0)
+                            .last("LIMIT 1")
+                    );
+                } catch (NumberFormatException e) {
+                    log.warn("[OpenClawWebSocket] 无效的port: {}", portStr);
+                }
+            }
+            if (instance != null) {
+                instanceId = instance.getId();
+                log.info("[OpenClawWebSocket] 从数据库找到实例: instanceId={}, name={}", 
+                    instanceId, instance.getName());
+            }
+        }
+
+        if (instanceId == null) {
+            // 未找到对应的实例，暂时用0作为占位符
             log.warn("[OpenClawWebSocket] 未找到对应的实例: ip={}, port={}, containerId={}",
                     ip, portStr, containerId);
             instanceId = 0L;
